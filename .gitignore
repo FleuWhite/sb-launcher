@@ -1,0 +1,32 @@
+# Rust / Tauri
+/target/
+/src-tauri/target/
+/src-tauri/gen/
+
+# Frontend
+node_modules/
+/dist/
+
+# Local data and secrets
+.env
+.env.*
+*.log
+/local/
+/.agents/
+/.claude/
+/.codex/
+/AGENTS.md
+/CLAUDE.md
+/config.json
+/settings.json
+*.pfx
+*.p12
+*.pem
+*.key
+
+# OS / editors
+Thumbs.db
+.DS_Store
+.vscode/*
+!.vscode/extensions.json
+.idea/

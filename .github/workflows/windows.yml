@@ -1,0 +1,105 @@
+name: Windows build
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build Windows x64 installer
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+      - name: Set up Rust
+        run: |
+          rustup toolchain install 1.99.1 --profile minimal --component rustfmt --component clippy --target x86_64-pc-windows-msvc
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          rustup default 1.99.1
+      - name: Check version metadata
+        shell: pwsh
+        run: |
+          $tauri = Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json
+          $npm = Get-Content package.json -Raw | ConvertFrom-Json
+          $lock = node -p "const lock = require('./package-lock.json'); JSON.stringify({ version: lock.version, packageVersion: lock.packages[''].version })" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $metadata = cargo metadata --manifest-path src-tauri/Cargo.toml --locked --no-deps --format-version 1 | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $rust = $metadata.packages | Where-Object { $_.name -eq 'sb-launcher' }
+          $version = $tauri.version
+          if ($version -notmatch '^\d+\.\d+\.\d+$' -or
+              $npm.version -cne $version -or
+              $lock.version -cne $version -or
+              $lock.packageVersion -cne $version -or
+              $rust.version -cne $version) {
+            throw 'Launcher versions do not match across the project manifests.'
+          }
+          if ($env:GITHUB_REF_TYPE -eq 'tag' -and $env:GITHUB_REF_NAME -cne "v$version") {
+            throw "Release tag must match the app version v$version."
+          }
+      - run: npm ci
+      - run: npm run check
+      - run: npm run build
+      - run: cargo fmt --manifest-path src-tauri/Cargo.toml -- --check
+      - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
+      - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
+      - name: Build NSIS installer
+        run: npm run tauri build -- --ci --target x86_64-pc-windows-msvc --bundles nsis
+      - name: Collect installer
+        shell: pwsh
+        run: |
+          $installers = @(Get-ChildItem -LiteralPath 'src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis' -Filter '*.exe' -File)
+          if ($installers.Count -ne 1) { throw 'Expected exactly one NSIS installer.' }
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          New-Item -Path out -ItemType Directory -Force | Out-Null
+          Copy-Item -LiteralPath $installers[0].FullName -Destination "out/SB-Launcher-$version-x64-setup.exe"
+      - uses: actions/upload-artifact@v6
+        with:
+          name: windows-x64-installer
+          path: out/*.exe
+          if-no-files-found: error
+
+  publish:
+    name: Publish installer to GitHub Releases
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: windows-x64-installer
+          path: out
+      - name: Publish release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $installers = @(Get-ChildItem -LiteralPath out -File)
+          if ($installers.Count -ne 1 -or $installers[0].Extension -ne '.exe') {
+            throw 'Expected exactly one Windows installer.'
+          }
+          $tag = $env:GITHUB_REF_NAME
+          $repo = $env:GITHUB_REPOSITORY
+          $installer = $installers[0]
+          $assets = gh release view $tag --repo $repo --json assets --jq '.assets[].name' 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            if (@($assets).Count -eq 1 -and $assets -ceq $installer.Name) { exit 0 }
+            throw "Release $tag already exists with different assets."
+          }
+          gh release create $tag $installer.FullName --repo $repo --verify-tag --title "SB Launcher $tag" --generate-notes
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

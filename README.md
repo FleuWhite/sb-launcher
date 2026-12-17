@@ -8,12 +8,14 @@ SB Launcher is an unofficial Windows launcher for Arizona RP. It is an independe
 
 Download the Windows x64 `.exe` installer from [GitHub Releases](https://github.com/FleuWhite/sb-launcher/releases/latest). The Arizona RP game files are required separately.
 
+If you are on `0.1.0`, run the `0.1.1` installer once. Starting with `0.1.1`, the launcher checks for newer releases on startup, verifies the update signature, then installs the update and restarts automatically.
+
 ## Features
 
 - Import accounts from `.bat` files, including by dragging them onto the launcher.
 - Edit and reorder accounts, launch multiple game windows, and configure Discord RPC per account.
 - View live player counts and historical samples for the selected server.
-- Open Settings from the title bar to view the app version, select the game folder, or hide the launcher in the system tray after a successful launch.
+- Open Settings from the title bar to import accounts, view the app version, select the game folder, toggle window transparency, or hide the launcher in the system tray after a successful launch.
 
 Account and launcher settings are stored locally in `%APPDATA%\arz-sb-launcher\config.json`. The application interface is in Russian.
 
@@ -37,4 +39,4 @@ npm run tauri build -- --ci --target x86_64-pc-windows-msvc --bundles nsis
 
 The NSIS installer is written to `src-tauri/target/x86_64-pc-windows-msvc/release/bundle/nsis/`.
 
-GitHub Actions builds a Windows x64 installer for pushes to `main` and pull requests. For a release, keep the versions in `tauri.conf.json`, `Cargo.toml`, `Cargo.lock`, `package.json`, and `package-lock.json` in sync, then push a matching tag such as `v0.1.0`. The tagged build publishes one `SB-Launcher-<version>-x64-setup.exe` to GitHub Releases.
+GitHub Actions builds a Windows x64 installer for pushes to `main` and pull requests. For a release, keep the versions in `tauri.conf.json`, `Cargo.toml`, `Cargo.lock`, `package.json`, and `package-lock.json` in sync, then push a matching version tag separately. The tagged build signs the update package with the repository's Actions secrets and publishes one `SB-Launcher-<version>-x64-setup.exe` plus the updater's `latest.json` to GitHub Releases.

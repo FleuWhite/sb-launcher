@@ -31,6 +31,10 @@ export async function setCloseOnLaunch(enabled: boolean): Promise<void> {
   await invoke('set_close_on_launch', { enabled });
 }
 
+export async function setWindowTransparency(enabled: boolean): Promise<void> {
+  await invoke('set_window_transparency', { enabled });
+}
+
 export async function saveAccount(account: Account): Promise<SaveAccountResponse> {
   return invoke<SaveAccountResponse>('save_account', { account: stripTemp(account) });
 }

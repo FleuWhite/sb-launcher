@@ -52,6 +52,7 @@ export interface AppConfig {
   gameDir: string | null;
   defaultUserId: string | null;
   closeOnLaunch: boolean;
+  transparentWindow: boolean;
   checkUpdatesOnStart: boolean;
   accounts: Account[];
 }

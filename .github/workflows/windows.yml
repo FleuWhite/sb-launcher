@@ -15,6 +15,9 @@ jobs:
     name: Build Windows x64 installer
     runs-on: windows-2025
     timeout-minutes: 35
+    env:
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@v6
         with:
@@ -56,7 +59,14 @@ jobs:
       - run: cargo clippy --manifest-path src-tauri/Cargo.toml --locked --all-targets -- -D warnings
       - run: cargo test --manifest-path src-tauri/Cargo.toml --locked
       - name: Build NSIS installer
+        if: github.ref_type != 'tag'
         run: npm run tauri build -- --ci --target x86_64-pc-windows-msvc --bundles nsis
+      - name: Build signed NSIS installer
+        if: github.ref_type == 'tag'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: npm run tauri build -- --ci --target x86_64-pc-windows-msvc --bundles nsis --config src-tauri/tauri.release.conf.json
       - name: Collect installer
         shell: pwsh
         run: |
@@ -64,11 +74,25 @@ jobs:
           if ($installers.Count -ne 1) { throw 'Expected exactly one NSIS installer.' }
           $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
           New-Item -Path out -ItemType Directory -Force | Out-Null
-          Copy-Item -LiteralPath $installers[0].FullName -Destination "out/SB-Launcher-$version-x64-setup.exe"
+          $installerName = "SB-Launcher-$version-x64-setup.exe"
+          Copy-Item -LiteralPath $installers[0].FullName -Destination "out/$installerName"
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $signature = (Get-Content -LiteralPath ($installers[0].FullName + '.sig') -Raw).Trim()
+            if (-not $signature) { throw 'The release installer has no signature.' }
+            @{
+              version = $version
+              platforms = @{
+                'windows-x86_64' = @{
+                  signature = $signature
+                  url = "$env:GITHUB_SERVER_URL/$env:GITHUB_REPOSITORY/releases/download/$env:GITHUB_REF_NAME/$installerName"
+                }
+              }
+            } | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath out/latest.json -Encoding utf8NoBOM
+          }
       - uses: actions/upload-artifact@v6
         with:
           name: windows-x64-installer
-          path: out/*.exe
+          path: out/
           if-no-files-found: error
 
   publish:
@@ -89,17 +113,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $installers = @(Get-ChildItem -LiteralPath out -File)
-          if ($installers.Count -ne 1 -or $installers[0].Extension -ne '.exe') {
-            throw 'Expected exactly one Windows installer.'
+          $files = @(Get-ChildItem -LiteralPath out -File)
+          $installers = @($files | Where-Object Extension -eq '.exe')
+          $manifest = Get-Item -LiteralPath out/latest.json
+          if ($files.Count -ne 2 -or $installers.Count -ne 1) {
+            throw 'Expected one Windows installer and its update manifest.'
           }
           $tag = $env:GITHUB_REF_NAME
           $repo = $env:GITHUB_REPOSITORY
           $installer = $installers[0]
           $assets = gh release view $tag --repo $repo --json assets --jq '.assets[].name' 2>$null
           if ($LASTEXITCODE -eq 0) {
-            if (@($assets).Count -eq 1 -and $assets -ceq $installer.Name) { exit 0 }
+            $expected = @($installer.Name, $manifest.Name)
+            if (@($assets).Count -eq 2 -and -not (Compare-Object $expected @($assets) -CaseSensitive)) { exit 0 }
             throw "Release $tag already exists with different assets."
           }
-          gh release create $tag $installer.FullName --repo $repo --verify-tag --title "SB Launcher $tag" --generate-notes
+          gh release create $tag $installer.FullName $manifest.FullName --repo $repo --verify-tag --title "SB Launcher $tag" --generate-notes
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

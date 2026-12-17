@@ -91,6 +91,8 @@ pub struct AppConfig {
     #[serde(default)]
     pub close_on_launch: bool,
     #[serde(default = "default_true")]
+    pub transparent_window: bool,
+    #[serde(default = "default_true")]
     pub check_updates_on_start: bool,
     #[serde(default)]
     pub accounts: Vec<Account>,
@@ -102,6 +104,7 @@ impl Default for AppConfig {
             game_dir: None,
             default_user_id: None,
             close_on_launch: false,
+            transparent_window: true,
             check_updates_on_start: true,
             accounts: Vec::new(),
         }
@@ -269,11 +272,18 @@ mod tests {
 
         save_config_to(&path, &cfg).unwrap();
         cfg.close_on_launch = true;
+        cfg.transparent_window = false;
         save_config_to(&path, &cfg).unwrap();
         let loaded = load_config_from(&path).unwrap();
         assert_eq!(loaded, cfg);
 
         let _ = fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn keeps_transparency_enabled_for_legacy_configs() {
+        let config: AppConfig = serde_json::from_str("{}").unwrap();
+        assert!(config.transparent_window);
     }
 
     #[test]

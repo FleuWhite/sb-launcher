@@ -2,6 +2,7 @@ mod config;
 mod game_dir;
 mod import_bat;
 mod launch;
+mod launcher_update;
 mod servers;
 
 use config::{Account, AppConfig};
@@ -117,6 +118,26 @@ fn set_close_on_launch(enabled: bool, state: State<'_, AppState>) -> Result<(), 
     };
     config::save_config(&updated)?;
     *cfg = updated;
+    Ok(())
+}
+
+#[tauri::command]
+fn set_window_transparency(
+    enabled: bool,
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<(), String> {
+    let mut cfg = lock_config(&state)?;
+    let updated = AppConfig {
+        transparent_window: enabled,
+        ..cfg.clone()
+    };
+    config::save_config(&updated)?;
+    *cfg = updated;
+
+    if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
+        apply_window_backdrop(&window, enabled);
+    }
     Ok(())
 }
 
@@ -390,8 +411,8 @@ fn toggle_main_window(app: &AppHandle) {
 }
 
 #[cfg(target_os = "windows")]
-fn apply_window_backdrop(window: &WebviewWindow) {
-    use window_vibrancy::{apply_acrylic, apply_mica};
+fn apply_window_backdrop(window: &WebviewWindow, transparent: bool) {
+    use window_vibrancy::{apply_acrylic, apply_mica, clear_acrylic, clear_mica};
     use windows_sys::Win32::Graphics::Dwm::{
         DwmEnableBlurBehindWindow, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
         DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND, DWM_BB_ENABLE,
@@ -413,12 +434,13 @@ fn apply_window_backdrop(window: &WebviewWindow) {
             };
             let _ = DwmEnableBlurBehindWindow(raw_hwnd, &bb);
 
-            // Extend DWM glass sheet into the full client area for borderless translucency.
+            // Negative margins extend the glass across the entire client area.
+            let margin = if transparent { -1 } else { 0 };
             let margins = MARGINS {
-                cxLeftWidth: -1,
-                cxRightWidth: -1,
-                cyTopHeight: -1,
-                cyBottomHeight: -1,
+                cxLeftWidth: margin,
+                cxRightWidth: margin,
+                cyTopHeight: margin,
+                cyBottomHeight: margin,
             };
             let _ = DwmExtendFrameIntoClientArea(raw_hwnd, &margins);
 
@@ -440,13 +462,18 @@ fn apply_window_backdrop(window: &WebviewWindow) {
         }
     }
 
-    if apply_acrylic(window, Some((22, 21, 19, 140))).is_err() {
-        let _ = apply_mica(window, Some(true));
+    if transparent {
+        if apply_acrylic(window, Some((22, 21, 19, 140))).is_err() {
+            let _ = apply_mica(window, Some(true));
+        }
+    } else {
+        let _ = clear_acrylic(window);
+        let _ = clear_mica(window);
     }
 }
 
 #[cfg(not(target_os = "windows"))]
-fn apply_window_backdrop(_window: &WebviewWindow) {}
+fn apply_window_backdrop(_window: &WebviewWindow, _transparent: bool) {}
 
 fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let show_item = MenuItem::with_id(app, TRAY_MENU_SHOW, "Открыть", true, None::<&str>)?;
@@ -482,6 +509,8 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let initial_config = config::load_config().unwrap_or_default();
+    let transparent_window = initial_config.transparent_window;
+    let check_launcher_updates = initial_config.check_updates_on_start;
     let official_info = game_dir::read_official_launcher_info();
 
     let state = AppState {
@@ -492,6 +521,7 @@ pub fn run() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
             show_main_window(app);
         }))
@@ -499,6 +529,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             get_bootstrap_state,
             set_close_on_launch,
+            set_window_transparency,
             set_game_dir,
             pick_game_dir,
             save_account,
@@ -509,11 +540,14 @@ pub fn run() {
             import_bat_paths,
             launch_account,
         ])
-        .setup(|app| {
+        .setup(move |app| {
             if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {
-                apply_window_backdrop(&window);
+                apply_window_backdrop(&window, transparent_window);
             }
             setup_tray(app.handle())?;
+            if cfg!(all(windows, not(debug_assertions))) && check_launcher_updates {
+                launcher_update::start(app.handle().clone());
+            }
             Ok(())
         })
         .on_window_event(|window, event| {

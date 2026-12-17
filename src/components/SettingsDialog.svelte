@@ -5,14 +5,28 @@
   interface Props {
     gameDir: string | null;
     closeOnLaunch: boolean;
+    transparentWindow: boolean;
     ready: boolean;
-    canChooseFolder: boolean;
+    desktop: boolean;
     onChooseFolder: () => Promise<string | null>;
     onCloseOnLaunch: (enabled: boolean) => Promise<void>;
+    onWindowTransparency: (enabled: boolean) => Promise<void>;
+    onImportBat: () => Promise<boolean>;
     onClose: () => void;
   }
 
-  let { gameDir, closeOnLaunch, ready, canChooseFolder, onChooseFolder, onCloseOnLaunch, onClose }: Props = $props();
+  let {
+    gameDir,
+    closeOnLaunch,
+    transparentWindow,
+    ready,
+    desktop,
+    onChooseFolder,
+    onCloseOnLaunch,
+    onWindowTransparency,
+    onImportBat,
+    onClose,
+  }: Props = $props();
 
   let dialog = $state<HTMLDialogElement>();
   let pending = $state(false);
@@ -32,9 +46,13 @@
       pending = false;
     }
   }
+
+  async function importAccounts() {
+    if (await onImportBat()) dialog?.close();
+  }
 </script>
 
-<dialog bind:this={dialog} class="settings" aria-labelledby="settings-title" onclose={onClose}>
+<dialog bind:this={dialog} class="settings" closedby="any" aria-labelledby="settings-title" onclose={onClose}>
   <h2 id="settings-title">Настройки лаунчера</h2>
 
   <div class="setting-row">
@@ -42,9 +60,23 @@
       <span>Папка игры</span>
       <span class="path" title={gameDir ?? undefined}>{gameDir ?? 'Не выбрана'}</span>
     </div>
-    <button type="button" class="secondary" disabled={pending || !canChooseFolder} onclick={() => void update(onChooseFolder)}>
+    <button type="button" class="secondary" disabled={pending || !desktop} onclick={() => void update(onChooseFolder)}>
       Выбрать
     </button>
+  </div>
+
+  <div class="setting-row">
+    <span id="window-transparency">Прозрачность окна</span>
+    <button
+      type="button"
+      class="sw"
+      class:on={transparentWindow}
+      role="switch"
+      aria-labelledby="window-transparency"
+      aria-checked={transparentWindow}
+      disabled={pending || !ready}
+      onclick={() => void update(() => onWindowTransparency(!transparentWindow))}
+    ><i></i></button>
   </div>
 
   <div class="setting-row">
@@ -61,6 +93,17 @@
     ><i></i></button>
   </div>
 
+  <div class="setting-row">
+    <span id="bat-import">Аккаунты из .bat</span>
+    <button
+      type="button"
+      class="secondary"
+      aria-describedby="bat-import"
+      disabled={pending || !desktop}
+      onclick={() => void update(importAccounts)}
+    >Импортировать</button>
+  </div>
+
   {#if error}<p class="error" role="alert">{error}</p>{/if}
 
   <footer>
@@ -72,6 +115,7 @@
 <style>
   .settings {
     width: min(416px, calc(100% - 32px));
+    max-height: calc(100% - 32px);
     padding: 18px;
     border: 1px solid rgba(239, 233, 222, 0.14);
     border-radius: 14px;

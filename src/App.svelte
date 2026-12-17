@@ -18,6 +18,7 @@
     saveAccount as apiSaveAccount,
     setAccountRpc as apiSetAccountRpc,
     setCloseOnLaunch as apiSetCloseOnLaunch,
+    setWindowTransparency as apiSetWindowTransparency,
   } from './lib/api';
   import { BROWSER_DEMO_ACCOUNTS } from './lib/mockData';
   import {
@@ -52,6 +53,7 @@
   );
   let resolvedGameDir = $state<string | null>(tauriMode ? null : 'C:\\Games\\bin\\arizona');
   let closeOnLaunch = $state(false);
+  let transparentWindow = $state(!tauriMode);
   let settingsReady = $state(!tauriMode);
 
   let selectedId = $state<string | null>(tauriMode ? null : (BROWSER_DEMO_ACCOUNTS[0]?.id ?? null));
@@ -66,9 +68,8 @@
   let updatePct = $state<number>(0);
   let updateOpacity = $state<number>(0);
 
-  let menuOpen = $state<boolean>(false);
   let settingsOpen = $state(false);
-  let launcherMenuButton: HTMLButtonElement;
+  let settingsButton: HTMLButtonElement;
   let accountMenu = $state<{ accountId: string; left: number; top: number; fromCard: boolean } | null>(
     null,
   );
@@ -349,7 +350,6 @@
   }
 
   function openAccountMenuAt(accountId: string, clientX: number, clientY: number, fromCard: boolean) {
-    menuOpen = false;
     const menuWidth = 176;
     const menuHeight = fromCard ? 132 : 96;
     const left = Math.max(12, Math.min(clientX, window.innerWidth - menuWidth - 12));
@@ -518,7 +518,6 @@
   }
 
   function openNewDialog() {
-    menuOpen = false;
     dialogMode = 'new';
     editingId = null;
     formError = '';
@@ -540,7 +539,6 @@
 
   function openEditDialog(targetAccount: Account | null = currentAccount) {
     if (!targetAccount) return;
-    menuOpen = false;
     accountMenu = null;
     dialogMode = 'edit';
     editingId = targetAccount.id;
@@ -724,8 +722,12 @@
     closeOnLaunch = enabled;
   }
 
+  async function updateWindowTransparency(enabled: boolean) {
+    if (tauriMode) await apiSetWindowTransparency(enabled);
+    transparentWindow = enabled;
+  }
+
   async function handlePickGameDir() {
-    menuOpen = false;
     if (!tauriMode) {
       showToast('Выбор папки доступен в десктопном окне Tauri', 'err');
       return;
@@ -761,16 +763,20 @@
     }
   }
 
+  async function importBatFromPicker() {
+    const report = await apiImportBatFiles();
+    if (!report) return false;
+    await applyImportReport(report);
+    return true;
+  }
+
   async function handleImportBat() {
-    menuOpen = false;
     if (!tauriMode) {
       showToast('Импорт .bat доступен в десктопном окне Tauri', 'err');
       return;
     }
     try {
-      const report = await apiImportBatFiles();
-      if (!report) return;
-      await applyImportReport(report);
+      await importBatFromPicker();
     } catch (err) {
       showToast(formatErr(err), 'err');
     }
@@ -873,7 +879,6 @@
       cardDrag = { ...cardDrag, active: true };
       suppressCardClick = true;
       accountMenu = null;
-      menuOpen = false;
       selectAccount(cardDrag.id);
     }
 
@@ -981,6 +986,7 @@
           if (state) {
             resolvedGameDir = state.resolvedGameDir;
             closeOnLaunch = state.config.closeOnLaunch;
+            transparentWindow = state.config.transparentWindow ?? true;
             settingsReady = true;
             accounts = state.config.accounts;
             selectedId = state.config.accounts[0]?.id ?? null;
@@ -1065,7 +1071,6 @@
 
 <svelte:window
   onclick={() => {
-    if (menuOpen) menuOpen = false;
     if (accountMenu) accountMenu = null;
   }}
   onpointermove={handleWindowPointerMove}
@@ -1073,7 +1078,6 @@
   onpointercancel={() => void finishCardDrag()}
   onkeydown={(e) => {
     if (e.key === 'Escape') {
-      if (menuOpen) menuOpen = false;
       if (accountMenu) accountMenu = null;
     }
   }}
@@ -1083,6 +1087,7 @@
   bind:this={rootEl}
   class="shell"
   class:web-fallback={!tauriMode}
+  class:opaque={!transparentWindow}
   class:dragging-cards={!!(cardDrag?.active && !cardDrag.settling)}
   class:pre={bootPhase === 'pre'}
   class:boot={bootPhase === 'run'}
@@ -1119,86 +1124,31 @@
         <span class={updateTick % 2 ? 'swap-b' : 'swap-a'}>{updateMeta.text}</span>
       </button>
 
-      <div class="menu-anchor">
-        <button
-          bind:this={launcherMenuButton}
-          type="button"
-          class="ib win-btn"
-          title="Настройки и импорт"
-          aria-label="Настройки и импорт"
-          aria-expanded={menuOpen}
-          onclick={(e) => {
-            e.stopPropagation();
-            accountMenu = null;
-            menuOpen = !menuOpen;
-          }}
+      <button
+        bind:this={settingsButton}
+        type="button"
+        class="ib win-btn"
+        title="Настройки лаунчера"
+        aria-label="Настройки лаунчера"
+        aria-haspopup="dialog"
+        onclick={() => (settingsOpen = true)}
+      >
+        <svg
+          aria-hidden="true"
+          width="16"
+          height="16"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="#aaa398"
+          stroke-width="1.5"
+          stroke-linecap="round"
+          stroke-linejoin="round"
         >
-          <svg
-            aria-hidden="true"
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="#aaa398"
-            stroke-width="1.5"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M4 8h9m4 0h3M4 16h3m4 0h9" />
-            <circle cx="15" cy="8" r="2" />
-            <circle cx="9" cy="16" r="2" />
-          </svg>
-        </button>
-
-        {#if menuOpen}
-          <!-- svelte-ignore a11y_click_events_have_key_events -->
-          <div class="popover anim-in" role="menu" tabindex="-1" onclick={(e) => e.stopPropagation()}>
-            <button type="button" class="pop-item" role="menuitem" onclick={handleImportBat}>
-              <svg
-                aria-hidden="true"
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.5"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M12 3v12m0 0l-4-4m4 4l4-4M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2" />
-              </svg>
-              <span>Импорт аккаунтов из .bat</span>
-            </button>
-
-            <button
-              type="button"
-              class="pop-item"
-              role="menuitem"
-              onclick={() => {
-                menuOpen = false;
-                settingsOpen = true;
-              }}
-            >
-              <svg
-                aria-hidden="true"
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.5"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-              >
-                <path d="M4 8h9m4 0h3M4 16h3m4 0h9" />
-                <circle cx="15" cy="8" r="2" />
-                <circle cx="9" cy="16" r="2" />
-              </svg>
-              <span>Настройки лаунчера</span>
-            </button>
-          </div>
-        {/if}
-      </div>
+          <path d="M4 8h9m4 0h3M4 16h3m4 0h9" />
+          <circle cx="15" cy="8" r="2" />
+          <circle cx="9" cy="16" r="2" />
+        </svg>
+      </button>
 
       <button
         type="button"
@@ -1683,13 +1633,16 @@
       <SettingsDialog
         gameDir={resolvedGameDir}
         {closeOnLaunch}
+        {transparentWindow}
         ready={settingsReady}
-        canChooseFolder={tauriMode}
+        desktop={tauriMode}
         onChooseFolder={chooseGameDir}
         onCloseOnLaunch={updateCloseOnLaunch}
+        onWindowTransparency={updateWindowTransparency}
+        onImportBat={importBatFromPicker}
         onClose={() => {
           settingsOpen = false;
-          launcherMenuButton?.focus({ preventScroll: true });
+          settingsButton?.focus({ preventScroll: true });
         }}
       />
     {/if}
@@ -1723,7 +1676,8 @@
     overflow: hidden;
   }
 
-  .shell.web-fallback {
+  .shell.web-fallback,
+  .shell.opaque {
     background: var(--bg-base);
   }
 
@@ -1736,6 +1690,10 @@
     overflow: hidden;
     background: var(--bg-glass);
     box-shadow: inset 0 0 0 1px rgba(239, 233, 222, 0.1);
+  }
+
+  .shell.opaque .win {
+    background: var(--bg-base);
   }
 
   .shell.pre .win {
@@ -1863,26 +1821,6 @@
 
   .pop-item.danger:hover {
     background: rgba(229, 72, 77, 0.14);
-  }
-
-  .menu-anchor {
-    position: relative;
-  }
-
-  .popover {
-    position: absolute;
-    top: 38px;
-    right: 0;
-    width: 248px;
-    padding: 6px;
-    border-radius: 12px;
-    background: var(--bg-card);
-    border: 1px solid rgba(239, 233, 222, 0.12);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-    display: flex;
-    flex-direction: column;
-    gap: 2px;
-    z-index: 15;
   }
 
   .pop-item {

@@ -1,6 +1,11 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import launcherConfig from '../../src-tauri/tauri.conf.json';
+  import {
+    checkForLauncherUpdate,
+    installPendingLauncherUpdate,
+    launcherUpdate,
+  } from '../lib/launcherUpdate.svelte';
 
   interface Props {
     gameDir: string | null;
@@ -49,6 +54,36 @@
 
   async function importAccounts() {
     if (await onImportBat()) dialog?.close();
+  }
+
+  const updateBusy = $derived(launcherUpdate.phase === 'checking' || launcherUpdate.phase === 'installing');
+
+  const versionText = $derived.by(() => {
+    const current = `Версия ${launcherConfig.version}`;
+    if (launcherUpdate.phase === 'latest') return `${current} · последняя`;
+    if (launcherUpdate.phase === 'available' || launcherUpdate.phase === 'installing') {
+      return `${current} · есть ${launcherUpdate.version}`;
+    }
+    return current;
+  });
+
+  const updateButtonText = $derived.by(() => {
+    switch (launcherUpdate.phase) {
+      case 'checking':
+        return 'Проверяю';
+      case 'available':
+        return `Установить ${launcherUpdate.version}`;
+      case 'installing':
+        if (launcherUpdate.percent === null) return 'Скачиваю';
+        return launcherUpdate.percent >= 100 ? 'Устанавливаю' : `Скачиваю ${launcherUpdate.percent}%`;
+      default:
+        return 'Проверить обновления';
+    }
+  });
+
+  function handleLauncherUpdate() {
+    if (launcherUpdate.phase === 'available') void installPendingLauncherUpdate();
+    else void checkForLauncherUpdate();
   }
 </script>
 
@@ -104,11 +139,19 @@
     >Импортировать</button>
   </div>
 
-  {#if error}<p class="error" role="alert">{error}</p>{/if}
+  {#if error || launcherUpdate.error}
+    <p class="error" role="alert">{error || launcherUpdate.error}</p>
+  {/if}
 
   <footer>
-    <span class="version">Версия {launcherConfig.version}</span>
-    <button type="button" class="secondary" onclick={() => dialog?.close()}>Готово</button>
+    <span class="version">{versionText}</span>
+    <button
+      type="button"
+      class="secondary"
+      disabled={updateBusy || !desktop}
+      aria-busy={updateBusy}
+      onclick={handleLauncherUpdate}
+    >{updateButtonText}</button>
   </footer>
 </dialog>
 

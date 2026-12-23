@@ -8,7 +8,7 @@ SB Launcher is an unofficial Windows launcher for Arizona RP. It is an independe
 
 Download the Windows x64 `.exe` installer from [GitHub Releases](https://github.com/FleuWhite/sb-launcher/releases/latest). The Arizona RP game files are required separately.
 
-If you are on `0.1.0`, run the `0.1.1` installer once. Starting with `0.1.1`, the launcher checks for newer releases on startup, verifies the update signature, then installs the update and restarts automatically.
+If you are on `0.1.0`, run the `0.1.1` installer once. Starting with `0.1.1`, the launcher checks for newer releases on startup, verifies the update signature, then installs the update and restarts automatically. A running launcher can also check for updates from the settings dialog.
 
 ## Features
 

@@ -1,4 +1,4 @@
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { getCurrentWindow, type DragDropEvent } from '@tauri-apps/api/window';
 import { isTauriEnv } from './window';
@@ -94,6 +94,18 @@ export async function checkGameFiles(): Promise<GameFilesReport> {
 
 export async function updateGameFiles(): Promise<GameFilesReport> {
   return invoke<GameFilesReport>('update_game_files');
+}
+
+/** Resolves to the newer launcher version, or null when the launcher is up to date. */
+export async function checkLauncherUpdate(): Promise<string | null> {
+  return invoke<string | null>('check_launcher_update');
+}
+
+/** On success the app exits to run the installer, so the promise settles only on failure. */
+export async function installLauncherUpdate(onPercent: (percent: number) => void): Promise<void> {
+  const onProgress = new Channel<number>();
+  onProgress.onmessage = onPercent;
+  await invoke('install_launcher_update', { onProgress });
 }
 
 export async function listenGameUpdateProgress(

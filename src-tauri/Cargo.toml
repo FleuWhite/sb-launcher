@@ -1,6 +1,6 @@
 [package]
 name = "sb-launcher"
-version = "0.1.2"
+version = "0.1.3"
 description = "Unofficial Windows launcher for Arizona RP"
 edition = "2021"
 

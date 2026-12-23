@@ -617,6 +617,7 @@ pub fn run() {
             show_main_window(app);
         }))
         .manage(state)
+        .manage(launcher_update::LauncherUpdateState::default())
         .invoke_handler(tauri::generate_handler![
             get_bootstrap_state,
             set_close_on_launch,
@@ -632,6 +633,8 @@ pub fn run() {
             launch_account,
             check_game_files,
             update_game_files,
+            launcher_update::check_launcher_update,
+            launcher_update::install_launcher_update,
         ])
         .setup(move |app| {
             if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {

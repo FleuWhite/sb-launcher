@@ -1,8 +1,10 @@
 mod config;
 mod game_dir;
+mod game_update;
 mod import_bat;
 mod launch;
 mod launcher_update;
+mod manifest;
 mod servers;
 
 use config::{Account, AppConfig};
@@ -12,6 +14,7 @@ use serde::Serialize;
 use servers::BuiltinServer;
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
@@ -29,6 +32,29 @@ struct AppState {
     config: Mutex<AppConfig>,
     official: Mutex<OfficialLauncherInfo>,
     tracker: Arc<ProcessTracker>,
+    game_files: Arc<AtomicU8>,
+}
+
+const GAME_FILES_IDLE: u8 = 0;
+const GAME_FILES_CHECKING: u8 = 1;
+/// Files are being replaced: launching the game now would read half-updated files.
+const GAME_FILES_UPDATING: u8 = 2;
+
+/// Marks one check or update run; only one may run at a time.
+struct GameFilesGuard(Arc<AtomicU8>);
+
+impl GameFilesGuard {
+    fn acquire(flag: &Arc<AtomicU8>, mode: u8) -> Result<Self, String> {
+        flag.compare_exchange(GAME_FILES_IDLE, mode, Ordering::SeqCst, Ordering::SeqCst)
+            .map_err(|_| "Проверка файлов игры уже идёт".to_owned())?;
+        Ok(Self(Arc::clone(flag)))
+    }
+}
+
+impl Drop for GameFilesGuard {
+    fn drop(&mut self) {
+        self.0.store(GAME_FILES_IDLE, Ordering::SeqCst);
+    }
 }
 
 #[derive(Serialize)]
@@ -353,12 +379,76 @@ fn import_bat_paths(
     import_bat_path_list(path_bufs, &state)
 }
 
+/// Game folder and graphics variant for a manifest check.
+fn game_update_context(state: &State<'_, AppState>) -> Result<(PathBuf, bool), String> {
+    let cfg = lock_config(state)?.clone();
+    let official = lock_official(state)?.clone();
+    let dir = game_dir::resolve_game_dir(cfg.game_dir.as_deref(), &official)
+        .ok_or_else(|| "Папка игры не найдена. Укажи путь к bin\\arizona".to_owned())?;
+    // The official launcher may change this setting while we run, so re-read it.
+    let new_graphics = game_dir::read_official_launcher_info()
+        .new_graphics
+        .unwrap_or_else(|| {
+            cfg.accounts.is_empty() || cfg.accounts.iter().any(|a| a.flags.new_graphics)
+        });
+    Ok((dir, new_graphics))
+}
+
+fn progress_emitter(app: AppHandle) -> impl Fn(game_update::Progress) {
+    move |progress| {
+        let _ = app.emit(game_update::PROGRESS_EVENT, progress);
+    }
+}
+
+#[tauri::command]
+async fn check_game_files(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<game_update::Report, String> {
+    let (dir, new_graphics) = game_update_context(&state)?;
+    let guard = GameFilesGuard::acquire(&state.game_files, GAME_FILES_CHECKING)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        let client = game_update::http_client()?;
+        let progress = progress_emitter(app);
+        game_update::check(&client, &dir, new_graphics, &progress).map(|plan| plan.report())
+    })
+    .await
+    .map_err(|e| format!("Проверка файлов игры прервалась: {e}"))?
+}
+
+#[tauri::command]
+async fn update_game_files(
+    app: AppHandle,
+    state: State<'_, AppState>,
+) -> Result<game_update::Report, String> {
+    let (dir, new_graphics) = game_update_context(&state)?;
+    if !state.tracker.running_map().is_empty() {
+        return Err(
+            "Закрой окна игры перед обновлением: запущенная игра держит свои файлы".to_owned(),
+        );
+    }
+    let guard = GameFilesGuard::acquire(&state.game_files, GAME_FILES_UPDATING)?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _guard = guard;
+        let client = game_update::http_client()?;
+        let progress = progress_emitter(app);
+        let plan = game_update::check(&client, &dir, new_graphics, &progress)?;
+        game_update::apply(&client, plan, &progress)
+    })
+    .await
+    .map_err(|e| format!("Обновление игры прервалось: {e}"))?
+}
+
 #[tauri::command]
 fn launch_account(
     app: AppHandle,
     request: LaunchRequest,
     state: State<'_, AppState>,
 ) -> Result<LaunchResult, String> {
+    if state.game_files.load(Ordering::SeqCst) == GAME_FILES_UPDATING {
+        return Err("Дождись окончания обновления игры".to_owned());
+    }
     let cfg = lock_config(&state)?.clone();
     let official = lock_official(&state)?.clone();
 
@@ -517,6 +607,7 @@ pub fn run() {
         config: Mutex::new(initial_config),
         official: Mutex::new(official_info),
         tracker: Arc::new(ProcessTracker::default()),
+        game_files: Arc::new(AtomicU8::new(GAME_FILES_IDLE)),
     };
 
     tauri::Builder::default()
@@ -539,6 +630,8 @@ pub fn run() {
             import_bat_files,
             import_bat_paths,
             launch_account,
+            check_game_files,
+            update_game_files,
         ])
         .setup(move |app| {
             if let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) {

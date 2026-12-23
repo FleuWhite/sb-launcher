@@ -5,6 +5,8 @@ import { isTauriEnv } from './window';
 import type {
   Account,
   BootstrapState,
+  GameFilesReport,
+  GameUpdateProgress,
   ImportBatReport,
   LaunchRequest,
   LaunchResult,
@@ -82,6 +84,25 @@ export async function listenProcessEvents(
     return () => {};
   }
   return listen<ProcessEventPayload>('account-process-changed', (event) => {
+    handler(event.payload);
+  });
+}
+
+export async function checkGameFiles(): Promise<GameFilesReport> {
+  return invoke<GameFilesReport>('check_game_files');
+}
+
+export async function updateGameFiles(): Promise<GameFilesReport> {
+  return invoke<GameFilesReport>('update_game_files');
+}
+
+export async function listenGameUpdateProgress(
+  handler: (payload: GameUpdateProgress) => void,
+): Promise<UnlistenFn> {
+  if (!isTauriEnv()) {
+    return () => {};
+  }
+  return listen<GameUpdateProgress>('game-update-progress', (event) => {
     handler(event.payload);
   });
 }

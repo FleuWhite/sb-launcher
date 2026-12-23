@@ -6,12 +6,14 @@
   import PlayButton from './components/PlayButton.svelte';
   import SettingsDialog from './components/SettingsDialog.svelte';
   import {
+    checkGameFiles as apiCheckGameFiles,
     deleteAccount as apiDeleteAccount,
     getBootstrapState,
     importBatFiles as apiImportBatFiles,
     importBatPaths as apiImportBatPaths,
     launchAccount as apiLaunchAccount,
     listenDragDrop,
+    listenGameUpdateProgress,
     listenProcessEvents,
     pickGameDir as apiPickGameDir,
     reorderAccounts as apiReorderAccounts,
@@ -19,6 +21,7 @@
     setAccountRpc as apiSetAccountRpc,
     setCloseOnLaunch as apiSetCloseOnLaunch,
     setWindowTransparency as apiSetWindowTransparency,
+    updateGameFiles as apiUpdateGameFiles,
   } from './lib/api';
   import { BROWSER_DEMO_ACCOUNTS } from './lib/mockData';
   import {
@@ -63,10 +66,11 @@
   let launch = $state<LaunchState | null>(null);
   let launchPct = $state<number>(0);
 
-  let updateStatus = $state<UpdateStatus>('ok');
+  let updateStatus = $state<UpdateStatus>(tauriMode ? 'idle' : 'ok');
   let updateTick = $state<number>(0);
   let updatePct = $state<number>(0);
   let updateOpacity = $state<number>(0);
+  let pendingBytes = $state<number>(0);
 
   let settingsOpen = $state(false);
   let settingsButton: HTMLButtonElement;
@@ -128,6 +132,7 @@
   const onlineRequests = new AbortController();
   let unlistenProcesses: (() => void) | undefined;
   let unlistenDragDrop: (() => void) | undefined;
+  let unlistenGameUpdate: (() => void) | undefined;
   let lastIndClip = '';
 
   function later(fn: () => void, ms: number) {
@@ -218,18 +223,36 @@
     launch && launch.id === currentAccount?.id ? launch.phase : null,
   );
   const playPhase = $derived(selectedLaunchPhase ?? (isSelectedRunning ? 'running' : 'idle'));
-  const playDisabled = $derived(!currentAccount || isSelectedRunning || !!launch);
+  const playDisabled = $derived(
+    !currentAccount || isSelectedRunning || !!launch || updateStatus === 'updating',
+  );
 
   const updateMeta = $derived.by(() => {
     if (!resolvedGameDir) {
       return { dot: 'var(--status-err)', text: 'Указать папку игры' };
     }
     return {
-      ok: { dot: 'var(--status-ok)', text: 'Файлы игры актуальны' },
+      idle: { dot: 'var(--text-muted)', text: 'Проверить файлы игры' },
       checking: { dot: 'var(--text-muted)', text: 'Сверяю файлы игры' },
-      done: { dot: 'var(--status-ok)', text: 'Файлы игры проверены' },
+      ok: { dot: 'var(--status-ok)', text: 'Файлы игры актуальны' },
+      available: { dot: 'var(--accent)', text: `Обновить игру · ${formatSize(pendingBytes)}` },
+      updating: { dot: 'var(--accent)', text: `Обновляю игру · ${Math.floor(updatePct * 100)}%` },
+      error: { dot: 'var(--status-err)', text: 'Файлы не проверены' },
     }[updateStatus];
   });
+
+  const updateLabel = $derived.by(() => {
+    if (!resolvedGameDir) return 'Указать папку игры';
+    if (updateStatus === 'available') return 'Скачать обновление игры';
+    if (updateStatus === 'error') return 'Повторить проверку файлов игры';
+    return 'Проверить файлы игры';
+  });
+
+  function formatSize(bytes: number): string {
+    const mb = bytes / (1024 * 1024);
+    if (mb < 1024) return `${Math.max(1, Math.round(mb))} МБ`;
+    return `${(mb / 1024).toFixed(1).replace('.', ',')} ГБ`;
+  }
 
   function captureRects(): Record<string, DOMRect> {
     const map: Record<string, DOMRect> = {};
@@ -713,7 +736,10 @@
 
   async function chooseGameDir() {
     const picked = await apiPickGameDir();
-    if (picked) resolvedGameDir = picked;
+    if (picked) {
+      resolvedGameDir = picked;
+      void runGameCheck();
+    }
     return picked;
   }
 
@@ -740,8 +766,9 @@
   }
 
   async function applyImportReport(report: ImportBatReport) {
-    if (report.resolvedGameDir) {
+    if (report.resolvedGameDir && report.resolvedGameDir !== resolvedGameDir) {
       resolvedGameDir = report.resolvedGameDir;
+      void runGameCheck();
     }
     await relayout(() => {
       accounts = mergePersistedAccounts(report.accounts);
@@ -958,22 +985,78 @@
       void handlePickGameDir();
       return;
     }
-    if (updateStatus === 'checking') return;
-    updateStatus = 'checking';
-    updateTick += 1;
+    if (updateStatus === 'available') {
+      void runGameUpdate();
+    } else {
+      void runGameCheck();
+    }
+  }
+
+  function setUpdateStatus(next: UpdateStatus) {
+    if (updateStatus !== next) {
+      updateStatus = next;
+      updateTick += 1;
+    }
+  }
+
+  function startUpdateLine() {
     updateOpacity = 1;
     updatePct = 0;
+  }
+
+  function finishUpdateLine() {
+    updatePct = 1;
     later(() => {
-      updatePct = 1;
-    }, 30);
-    later(() => {
-      updateStatus = 'done';
-      updateTick += 1;
       updateOpacity = 0;
-    }, 1500);
+    }, 320);
     later(() => {
-      updatePct = 0;
-    }, 1900);
+      if (updateStatus !== 'checking' && updateStatus !== 'updating') updatePct = 0;
+    }, 700);
+  }
+
+  async function runGameCheck() {
+    if (!resolvedGameDir || updateStatus === 'checking' || updateStatus === 'updating') return;
+    setUpdateStatus('checking');
+    startUpdateLine();
+
+    if (!tauriMode) {
+      later(() => {
+        updatePct = 1;
+      }, 30);
+      later(() => {
+        setUpdateStatus('ok');
+        finishUpdateLine();
+      }, 1500);
+      return;
+    }
+
+    try {
+      const report = await apiCheckGameFiles();
+      pendingBytes = report.pendingBytes;
+      setUpdateStatus(report.pendingFiles > 0 ? 'available' : 'ok');
+    } catch (err) {
+      setUpdateStatus('error');
+      showToast(formatErr(err), 'err');
+    }
+    finishUpdateLine();
+  }
+
+  async function runGameUpdate() {
+    if (!tauriMode || updateStatus === 'checking' || updateStatus === 'updating') return;
+    setUpdateStatus('updating');
+    startUpdateLine();
+    try {
+      const report = await apiUpdateGameFiles();
+      pendingBytes = 0;
+      setUpdateStatus('ok');
+      if (report.updatedFiles > 0 || report.removedFiles > 0) {
+        showToast(`Игра обновлена, файлов: ${report.updatedFiles + report.removedFiles}`, 'ok');
+      }
+    } catch (err) {
+      setUpdateStatus('error');
+      showToast(formatErr(err), 'err');
+    }
+    finishUpdateLine();
   }
 
   onMount(() => {
@@ -982,6 +1065,13 @@
     if (tauriMode) {
       void (async () => {
         try {
+          unlistenGameUpdate = await listenGameUpdateProgress((progress) => {
+            if (updateStatus !== 'checking' && updateStatus !== 'updating') return;
+            // During an update the check phase is short; the bar tracks the download.
+            if (updateStatus === 'updating' && progress.phase !== 'downloading') return;
+            if (progress.total > 0) updatePct = Math.min(1, progress.done / progress.total);
+          });
+
           const state = await getBootstrapState();
           if (state) {
             resolvedGameDir = state.resolvedGameDir;
@@ -997,6 +1087,7 @@
             running = initialRunning;
 
             servers = state.servers;
+            if (state.resolvedGameDir && state.config.checkUpdatesOnStart) void runGameCheck();
           }
         } catch (err) {
           showToast(formatErr(err), 'err');
@@ -1066,6 +1157,7 @@
     onlineRequests.abort();
     unlistenProcesses?.();
     unlistenDragDrop?.();
+    unlistenGameUpdate?.();
   });
 </script>
 
@@ -1117,7 +1209,8 @@
       <button
         type="button"
         class="ib upd-btn"
-        aria-label={resolvedGameDir ? 'Проверить файлы игры' : 'Указать папку игры'}
+        aria-label={updateLabel}
+        aria-busy={updateStatus === 'checking' || updateStatus === 'updating'}
         onclick={handleStatusClick}
       >
         <span class="upd-dot" style:background={updateMeta.dot}></span>

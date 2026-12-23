@@ -123,7 +123,20 @@ export interface LaunchState {
   phase: 'check' | 'start';
 }
 
-export type UpdateStatus = 'ok' | 'checking' | 'done';
+export type UpdateStatus = 'idle' | 'checking' | 'ok' | 'available' | 'updating' | 'error';
+
+export interface GameFilesReport {
+  pendingFiles: number;
+  pendingBytes: number;
+  updatedFiles: number;
+  removedFiles: number;
+}
+
+export interface GameUpdateProgress {
+  phase: 'manifest' | 'checking' | 'downloading';
+  done: number;
+  total: number;
+}
 
 export interface AccountFormState {
   nick: string;

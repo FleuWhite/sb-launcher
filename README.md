@@ -15,6 +15,7 @@ If you are on `0.1.0`, run the `0.1.1` installer once. Starting with `0.1.1`, th
 - Import accounts from `.bat` files, including by dragging them onto the launcher.
 - Edit and reorder accounts, launch multiple game windows, and configure Discord RPC per account.
 - View live player counts and historical samples for the selected server.
+- Check the game folder against the Arizona RP file manifest on startup and download changed files. A file is replaced only after the new copy is fully downloaded and its md5 matches.
 - Open Settings from the title bar to import accounts, view the app version, select the game folder, toggle window transparency, or hide the launcher in the system tray after a successful launch.
 
 Account and launcher settings are stored locally in `%APPDATA%\arz-sb-launcher\config.json`. The application interface is in Russian.

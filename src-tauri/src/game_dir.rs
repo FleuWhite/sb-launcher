@@ -9,6 +9,8 @@ pub const GAME_EXECUTABLES: &[&str] = &["enb.exe", "gta-sa.exe", "gtasa.exe", "g
 pub struct OfficialLauncherInfo {
     pub fprint: Option<String>,
     pub game_dir: Option<PathBuf>,
+    /// `arizona.options[newGraphics]`: picks the `future` file variants in the manifest.
+    pub new_graphics: Option<bool>,
 }
 
 /// Returns the path to the official launcher's settings.json (read-only).
@@ -68,7 +70,22 @@ pub fn read_official_launcher_info_from(path: &Path) -> OfficialLauncherInfo {
 
     let game_dir = extract_game_dir_from_settings(&json);
 
-    OfficialLauncherInfo { fprint, game_dir }
+    let new_graphics = json
+        .pointer("/arizona/options")
+        .and_then(Value::as_array)
+        .and_then(|options| {
+            options
+                .iter()
+                .find(|o| o.get("id").and_then(Value::as_str) == Some("newGraphics"))
+        })
+        .and_then(|o| o.get("value"))
+        .and_then(Value::as_bool);
+
+    OfficialLauncherInfo {
+        fprint,
+        game_dir,
+        new_graphics,
+    }
 }
 
 fn extract_game_dir_from_settings(json: &Value) -> Option<PathBuf> {
@@ -188,7 +205,11 @@ mod tests {
         let payload = serde_json::json!({
             "fprint": "dummy-fprint-1234",
             "arizona": {
-                "gamePath": dir.to_string_lossy()
+                "gamePath": dir.to_string_lossy(),
+                "options": [
+                    {"id": "autoLogin", "value": true},
+                    {"id": "newGraphics", "value": false}
+                ]
             }
         });
         fs::write(&settings, payload.to_string()).unwrap();
@@ -196,6 +217,7 @@ mod tests {
         let info = read_official_launcher_info_from(&settings);
         assert_eq!(info.fprint.as_deref(), Some("dummy-fprint-1234"));
         assert_eq!(info.game_dir.as_deref(), Some(game.as_path()));
+        assert_eq!(info.new_graphics, Some(false));
 
         let _ = fs::remove_dir_all(&dir);
     }

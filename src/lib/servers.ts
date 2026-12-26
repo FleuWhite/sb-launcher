@@ -18,12 +18,15 @@ interface OnlinePoint {
 }
 
 export interface ServerOnline extends OnlinePoint {
+  /** Players waiting to join; 0 when there is no queue or the API omits it. */
+  queue: number;
   history: OnlinePoint[];
 }
 
 interface ApiServer {
   number: number;
   online: number;
+  queue?: number | null;
   plotPoints?: OnlinePoint[];
 }
 
@@ -69,6 +72,7 @@ export async function fetchServerOnline(signal: AbortSignal): Promise<Map<number
         onlineByServer.set(server.number, {
           time,
           online: server.online,
+          queue: Number.isSafeInteger(server.queue) ? Math.max(0, server.queue ?? 0) : 0,
           history: [...history.values()].sort((a, b) => a.time - b.time),
         });
       }

@@ -118,6 +118,11 @@
   <div class="chart-head">
     <span class="chart-title">{serverLabel ? `Онлайн ${serverLabel}` : 'Онлайн'}</span>
     {#if data}
+      {#if data.queue > 0}
+        <span class="chart-queue anim-in">
+          <span class="chart-queue-value">{playerFormat.format(data.queue)}</span> в очереди
+        </span>
+      {/if}
       <span class="chart-value">{playerFormat.format(displayOnline ?? data.online)}</span>
       <span class="chart-unit">игроков</span>
     {/if}
@@ -213,8 +218,25 @@
 
   .chart-title {
     flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     font-size: 12px;
     color: var(--text-muted);
+  }
+
+  .chart-queue {
+    margin-right: 8px;
+    font-size: 12px;
+    color: var(--text-muted);
+    white-space: nowrap;
+  }
+
+  .chart-queue-value {
+    font-family: var(--font-mono);
+    font-weight: 500;
+    color: var(--text-primary);
   }
 
   .chart-value {
